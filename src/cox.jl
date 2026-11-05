@@ -19,6 +19,12 @@ end
 
 # fs, ls = indices first and last events in a simultaneous group
 # if there are no ties, fs == ls
+function _event_sets(s::AbstractVector)
+    fs = findall(t->s[t].status && (t == 1 || s[t] > s[t-1]), 1:length(s))
+    ls = findall(t->s[t].status && (t == length(s) || s[t+1] > s[t]), 1:length(s))
+    return fs, ls
+end
+
 # X is covariates, ξ is covariate covariate transpose
 
 struct CoxAux{T}
@@ -39,8 +45,7 @@ function CoxAux(X::AbstractArray{T}, s::AbstractVector, l2_cost) where T
     @inbounds for k2 in 1:size(ξ, 3), k1 in 1:k2, i in 1:size(ξ,1)
         ξ[i,k1,k2] = X[i,k1]*X[i,k2]
     end
-    fs = findall(t->s[t].status && (t == 1 || s[t] > s[t-1]), 1:length(s))
-    ls = findall(t->s[t].status && (t == length(s) || s[t+1] > s[t]), 1:length(s))
+    fs, ls = _event_sets(s)
     Xβ = zeros(R, size(X, 1))
     θ = CoxSum(zeros(R, size(X, 1)), fs, ls)
     Xθ = CoxSum(zeros(R, size(X)), fs, ls)

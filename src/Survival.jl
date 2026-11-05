@@ -24,6 +24,7 @@ export
     confint,
 
     CoxModel,
+    CoxFrailtyModel,
     coxph,
     coef,
     modelmatrix,
@@ -45,6 +46,7 @@ include("estimator.jl")
 include("kaplanmeier.jl")
 include("nelsonaalen.jl")
 include("cox.jl")
+include("frailty.jl")
 
 ## Deprecations
 
