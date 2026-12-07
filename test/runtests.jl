@@ -325,6 +325,7 @@ end
     @test length(outcome.model.b) == length(outcome.model.groups) == 28
     @test nobs(outcome) == 432
     @test dof(outcome) == 2
+    @test dof_residual(outcome) == 430
 
     # fit = coxme(Surv(week, arrest) ~ fin + (1 | prio), rossi, control = ctl)
     by_prio = coxph(@formula(event ~ fin + (1 | prio)), rossi)
