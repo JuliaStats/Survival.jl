@@ -19,6 +19,12 @@ end
 
 # fs, ls = indices first and last events in a simultaneous group
 # if there are no ties, fs == ls
+function _event_sets(s::AbstractVector)
+    fs = findall(t->s[t].status && (t == 1 || s[t] > s[t-1]), 1:length(s))
+    ls = findall(t->s[t].status && (t == length(s) || s[t+1] > s[t]), 1:length(s))
+    return fs, ls
+end
+
 # X is covariates, ξ is covariate covariate transpose
 
 struct CoxAux{T}
@@ -39,8 +45,7 @@ function CoxAux(X::AbstractArray{T}, s::AbstractVector, l2_cost) where T
     @inbounds for k2 in 1:size(ξ, 3), k1 in 1:k2, i in 1:size(ξ,1)
         ξ[i,k1,k2] = X[i,k1]*X[i,k2]
     end
-    fs = findall(t->s[t].status && (t == 1 || s[t] > s[t-1]), 1:length(s))
-    ls = findall(t->s[t].status && (t == length(s) || s[t+1] > s[t]), 1:length(s))
+    fs, ls = _event_sets(s)
     Xβ = zeros(R, size(X, 1))
     θ = CoxSum(zeros(R, size(X, 1)), fs, ls)
     Xθ = CoxSum(zeros(R, size(X)), fs, ls)
@@ -87,14 +92,22 @@ struct CoxModel{T<:Real} <: RegressionModel
     vcov::Matrix{T}
 end
 
-function StatsAPI.coeftable(obj::CoxModel)
-    β = coef(obj)
-    se = stderror(obj)
+StatsAPI.coeftable(obj::CoxModel) = _coeftable(coef(obj), stderror(obj))
+
+# Wald table and intervals shared with `CoxFrailtyModel`
+function _coeftable(β, se)
     z_score = β ./ se
     pvalues = 2 .* cdf.(Normal(), -abs.(z_score))
     CoefTable(hcat(β, se, z_score, pvalues),
               ["Estimate", "Std.Error", "z value", "Pr(>|z|)"],
               map(i->string("x", i), 1:length(β)), 4)
+end
+
+function _confint(β, se, level)
+    q = quantile(Normal(), (1 - level) / 2)
+    ci_upr = β .- se .* q
+    ci_lwr = β .+ se .* q
+    return hcat(ci_lwr, ci_upr)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", model::CoxModel)
@@ -123,14 +136,7 @@ StatsAPI.vcov(obj::CoxModel) = obj.vcov
 
 StatsAPI.stderror(obj::CoxModel) = sqrt.(diag(vcov(obj)))
 
-function StatsAPI.confint(obj::CoxModel; level::Real=0.95)
-    β = coef(obj)
-    se = stderror(obj)
-    q = quantile(Normal(), (1 - level) / 2)
-    ci_upr = β .- se .* q
-    ci_lwr = β .+ se .* q
-    return hcat(ci_lwr, ci_upr)
-end
+StatsAPI.confint(obj::CoxModel; level::Real=0.95) = _confint(coef(obj), stderror(obj), level)
 
 #compute negative loglikelihood
 

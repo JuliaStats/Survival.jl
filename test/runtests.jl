@@ -305,6 +305,94 @@ x7   0.0914971  0.0286485   3.19378     0.0014
     @test coef(outcome_fincatracecat) ≈ coef(outcome_finrace) atol=1e-8
 end
 
+@testset "Cox with frailty" begin
+    rossi = CSV.read(joinpath(@__DIR__, "data", "rossi.csv"), DataFrame)
+    rossi.event = EventTime.(rossi.week, rossi.arrest .== 1)
+
+    # Results generated from R 4.5.1 using coxme 2.2.22, with the inner
+    # iterations run to convergence:
+    # ctl = coxme.control(inner.iter = 100, iter.max = 100)
+    # fit = coxme(Surv(week, arrest) ~ fin + (1 | age), rossi, control = ctl)
+    # fixef(fit); VarCorr(fit); sqrt(diag(vcov(fit))); fit$loglik
+    outcome = coxph(@formula(event ~ fin + (1 | age)), rossi)
+    @test outcome.model isa CoxFrailtyModel
+    @test coeftable(outcome).rownms == ["fin"]
+    @test coef(outcome) ≈ [-0.35874408] atol=1e-6
+    @test outcome.model.σ² ≈ 0.17775574 rtol=1e-4
+    @test stderror(outcome) ≈ [0.19159362] atol=1e-6
+    @test loglikelihood(outcome) ≈ -669.22052815 atol=1e-6
+    @test outcome.model.penalised_loglik ≈ -663.21081455 atol=1e-3
+    @test length(outcome.model.b) == length(outcome.model.groups) == 28
+    @test nobs(outcome) == 432
+    @test dof(outcome) == 2
+    @test dof_residual(outcome) == 430
+
+    # fit = coxme(Surv(week, arrest) ~ fin + (1 | prio), rossi, control = ctl)
+    by_prio = coxph(@formula(event ~ fin + (1 | prio)), rossi)
+    @test coef(by_prio) ≈ [-0.36257027] atol=1e-6
+    @test by_prio.model.σ² ≈ 0.08500685 rtol=1e-4
+    @test stderror(by_prio) ≈ [0.19072320] atol=1e-6
+    @test loglikelihood(by_prio) ≈ -671.89267388 atol=1e-6
+
+    # fit = coxme(Surv(week, arrest) ~ (1 | age), rossi, control = ctl)
+    frailty_only = coxph(@formula(event ~ (1 | age)), rossi)
+    @test isempty(coef(frailty_only))
+    @test frailty_only.model.σ² ≈ 0.18307350 rtol=1e-4
+    @test loglikelihood(frailty_only) ≈ -671.00612524 atol=1e-6
+
+    # fit = coxme(Surv(week, arrest) ~ fin + race + wexp + mar + paro + prio + (1 | age),
+    #             rossi, control = ctl)
+    # The integrated likelihood is flat in the variance here, and coxme's search
+    # stops slightly short of its maximum.
+    several = coxph(@formula(event ~ fin + race + wexp + mar + paro + prio + (1 | age)), rossi)
+    @test coef(several) ≈ [-0.38966154, 0.26593855, -0.27372568, -0.51877246,
+                           -0.00711386, 0.09019394] atol=5e-4
+    @test several.model.σ² ≈ 0.11484046 rtol=1e-2
+    @test stderror(several) ≈ [0.19174479, 0.30885537, 0.20837200, 0.38398643,
+                               0.19657064, 0.02891419] atol=1e-4
+    @test loglikelihood(several) >= -660.57783989
+
+    from_matrix = fit(CoxFrailtyModel, Matrix(rossi[!, [:fin]]), rossi.event,
+                      string.("age ", rossi.age))
+    @test from_matrix isa CoxFrailtyModel{Float64,String}
+    @test coef(from_matrix) ≈ coef(outcome) atol=1e-8
+    @test from_matrix.σ² ≈ outcome.model.σ² rtol=1e-8
+    @test confint(outcome) ≈ [-0.73426067 0.01677251] atol=1e-6
+
+    from_matrix32 = fit(CoxFrailtyModel, Float32.(Matrix(rossi[!, [:fin]])), rossi.event, rossi.age)
+    @test coef(from_matrix32) isa Vector{Float32}
+    @test coef(from_matrix32) ≈ coef(outcome) atol=1e-3
+
+    # formulas without a frailty term still give a `CoxModel`
+    @test coxph(@formula(event ~ fin), rossi).model isa CoxModel
+
+    shown = repr("text/plain", outcome)
+    @test occursin("""
+event ~ fin + (1 | age)
+
+Coefficients:
+─────────────────────────────────────────────
+      Estimate  Std.Error   z value  Pr(>|z|)
+─────────────────────────────────────────────
+fin  -0.358744   0.191594  -1.87242    0.0611
+─────────────────────────────────────────────
+
+Frailty variance for age: 0.17""", shown) && endswith(shown, "(28 groups)")
+    @test occursin("event ~ fin + race + wexp + mar + paro + prio + (1 | age)", repr("text/plain", several))
+    @test occursin("event ~ (1 | age)\n\nFrailty variance for age:", repr("text/plain", frailty_only))
+    @test occursin("Frailty variance for group", repr("text/plain", from_matrix))
+
+    # rows with a missing group are dropped, as rows with missing predictors are
+    with_missing = allowmissing(rossi, :age)
+    with_missing.age[1] = missing
+    @test coef(coxph(@formula(event ~ fin + (1 | age)), with_missing)) ≈
+          coef(coxph(@formula(event ~ fin + (1 | age)), rossi[2:end, :])) atol=1e-8
+
+    @test_throws ArgumentError coxph(@formula(event ~ fin + (fin | age)), rossi)
+    @test_throws ArgumentError coxph(@formula(event ~ fin + (1 | age) + (1 | prio)), rossi)
+    @test_throws DimensionMismatch fit(CoxFrailtyModel, ones(3, 1), EventTime.(1:3), [1, 2])
+end
+
 @testset "EventTable" begin
     t = [4, 1, 3, 1, 5, 2, 3, 4]
     s = [0, 0, 1, 0, 0, 1, 0, 0]
