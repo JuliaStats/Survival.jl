@@ -226,22 +226,10 @@ StatsAPI.dof_residual(obj::CoxFrailtyModel) = nobs(obj) - dof(obj)
 
 StatsAPI.vcov(obj::CoxFrailtyModel) = obj.vcov
 
-function StatsAPI.confint(obj::CoxFrailtyModel; level::Real=0.95)
-    β = coef(obj)
-    se = stderror(obj)
-    q = quantile(Normal(), (1 - level) / 2)
-    return hcat(β .+ se .* q, β .- se .* q)
-end
+StatsAPI.confint(obj::CoxFrailtyModel; level::Real=0.95) =
+    _confint(coef(obj), stderror(obj), level)
 
-function StatsAPI.coeftable(obj::CoxFrailtyModel)
-    β = coef(obj)
-    se = stderror(obj)
-    z_score = β ./ se
-    pvalues = 2 .* cdf.(Normal(), -abs.(z_score))
-    CoefTable(hcat(β, se, z_score, pvalues),
-              ["Estimate", "Std.Error", "z value", "Pr(>|z|)"],
-              map(i->string("x", i), 1:length(β)), 4)
-end
+StatsAPI.coeftable(obj::CoxFrailtyModel) = _coeftable(coef(obj), stderror(obj))
 
 function Base.show(io::IO, ::MIME"text/plain", model::CoxFrailtyModel)
     println(io, typeof(model))

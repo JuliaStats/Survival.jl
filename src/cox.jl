@@ -92,14 +92,22 @@ struct CoxModel{T<:Real} <: RegressionModel
     vcov::Matrix{T}
 end
 
-function StatsAPI.coeftable(obj::CoxModel)
-    β = coef(obj)
-    se = stderror(obj)
+StatsAPI.coeftable(obj::CoxModel) = _coeftable(coef(obj), stderror(obj))
+
+# Wald table and intervals shared with `CoxFrailtyModel`
+function _coeftable(β, se)
     z_score = β ./ se
     pvalues = 2 .* cdf.(Normal(), -abs.(z_score))
     CoefTable(hcat(β, se, z_score, pvalues),
               ["Estimate", "Std.Error", "z value", "Pr(>|z|)"],
               map(i->string("x", i), 1:length(β)), 4)
+end
+
+function _confint(β, se, level)
+    q = quantile(Normal(), (1 - level) / 2)
+    ci_upr = β .- se .* q
+    ci_lwr = β .+ se .* q
+    return hcat(ci_lwr, ci_upr)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", model::CoxModel)
@@ -128,14 +136,7 @@ StatsAPI.vcov(obj::CoxModel) = obj.vcov
 
 StatsAPI.stderror(obj::CoxModel) = sqrt.(diag(vcov(obj)))
 
-function StatsAPI.confint(obj::CoxModel; level::Real=0.95)
-    β = coef(obj)
-    se = stderror(obj)
-    q = quantile(Normal(), (1 - level) / 2)
-    ci_upr = β .- se .* q
-    ci_lwr = β .+ se .* q
-    return hcat(ci_lwr, ci_upr)
-end
+StatsAPI.confint(obj::CoxModel; level::Real=0.95) = _confint(coef(obj), stderror(obj), level)
 
 #compute negative loglikelihood
 
